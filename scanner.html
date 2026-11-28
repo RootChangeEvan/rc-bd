@@ -403,7 +403,7 @@ function oppCard(o, a, vd){
     <div class="top"><span class="fit ${a.fit_score >= 60 ? 'fit-hi' : 'fit-mid'}">${a.fit_score}</span><div class="ttl" style="flex:1">${ax(o.title)}</div><span data-star="${o.id}">${starBtn(o.id)}</span></div>
     <div class="meta">${ax(agencyShort(o))} · ${esc(SOURCES[o.source_id] || o.source_id)}</div>
     <div class="meta">${esc(a.recommended_role || '')}${val ? ' · ' + money(Number(val)) : ''} · ${dueText(o)}${o.expected_award_date ? ' · ' + awardText(o) : ''}</div>
-    <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">${aiPill(o)} ${eligPill(o)} ${fbSummary(vd)}<button class="linkbtn" style="margin-left:auto" onclick="toggleFb('${o.id}', event)">${vd ? 'Edit feedback' : 'Give feedback'}</button></div>
+    <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">${eligPill(o)} ${fbSummary(vd)}<button class="linkbtn" style="margin-left:auto" onclick="toggleFb('${o.id}', event)">${vd ? 'Edit feedback' : 'Give feedback'}</button></div>
     <div id="fbw-${o.id}" hidden>${fbForm(o.id, a.fit_score, vd)}</div>
   </div>`;
 }
@@ -1067,7 +1067,7 @@ async function loadOpps(){
     <div class="body"><div style="display:flex;gap:6px;align-items:flex-start"><div class="ttl" style="flex:1">${ax(o.title)}</div><span data-star="${o.id}">${starBtn(o.id)}</span></div>
       <div class="meta">${ax(agencyShort(o))} · ${esc(SOURCES[o.source_id] || o.source_id)}</div>
       <div class="meta">${dueText(o)}${o.expected_award_date ? ' · ' + awardText(o) : ''}${val ? ' · ' + money(Number(val)) : ''}${geo(o) ? ' · ' + geo(o) : ''}</div>
-      <div style="display:flex;gap:5px;flex-wrap:wrap">${area ? areaPill(o, area) : ''} ${aiPill(o)} ${eligPill(o)} ${fbSummary(fbm[o.id])} ${o.review_status === 'in_pipeline' ? '<span class="pill p-ok">in pipeline</span>' : ''}</div></div>
+      <div style="display:flex;gap:5px;flex-wrap:wrap">${area ? areaPill(o, area) : ''} ${eligPill(o)} ${fbSummary(fbm[o.id])} ${o.review_status === 'in_pipeline' ? '<span class="pill p-ok">in pipeline</span>' : ''}</div></div>
   </div>`; }).join('');
 }
 
