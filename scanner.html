@@ -110,6 +110,18 @@
   .fitcards { display:grid; grid-template-columns:repeat(auto-fill,minmax(290px,1fr)); gap:10px; }
   .oc { border:1px solid var(--border); border-radius:10px; padding:10px 12px; background:#fff; cursor:pointer; display:flex; flex-direction:column; gap:3px; }
   .oc:hover { border-color:var(--blue); }
+  .sticky-n { align-self:flex-start; max-width:94%; background:#fff3a3; border:none; box-shadow:0 2px 5px rgba(60,50,0,.18); transform:rotate(-1.3deg); padding:5px 10px 6px; margin:0 0 5px 2px;
+    font-family:'Caveat','Bradley Hand','Segoe Print',cursive; font-size:18px; line-height:1.12; color:#3b3612; text-align:left; cursor:pointer;
+    display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden; white-space:pre-line; }
+  .sticky-n:hover { box-shadow:0 3px 9px rgba(60,50,0,.28); }
+  .sticky-n.line { transform:none; -webkit-line-clamp:1; font-size:16px; padding:1px 8px; margin:3px 0 1px; box-shadow:0 1px 3px rgba(60,50,0,.15); }
+  .addnote { visibility:hidden; background:none; border:none; color:#9a8a1c; font-size:12px; cursor:pointer; padding:0 2px; }
+  .oc:hover .addnote, .li:hover .addnote, .addnote:focus { visibility:visible; }
+  @media (hover:none) { .addnote { visibility:visible; } }
+  #sticky-pop { position:fixed; z-index:400; width:300px; background:#fff3a3; box-shadow:0 10px 30px rgba(0,0,0,.22); border-radius:4px; padding:12px; }
+  #sticky-pop textarea { width:100%; min-height:110px; border:none; background:transparent; resize:vertical; font-family:'Caveat','Bradley Hand',cursive; font-size:20px; line-height:1.15; color:#3b3612; outline:none; box-sizing:border-box; }
+  #sticky-pop .sp-meta { font-size:11.5px; color:#6f6630; margin:4px 0 8px; }
+  #sticky-pop .sp-row { display:flex; gap:6px; align-items:center; }
   .oc .top { display:flex; gap:9px; align-items:flex-start; }
   .ttl { font-weight:600; font-size:13.5px; line-height:1.3; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
   .meta { font-size:12px; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
@@ -188,6 +200,7 @@
   .toast { position:fixed; bottom:22px; left:50%; transform:translateX(-50%); background:#1f2328; color:#fff; padding:10px 18px; border-radius:8px; font-size:13px; display:none; z-index:40; }
   .toast.on { display:block; }
 </style>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Caveat:wght@500;600&display=swap" rel="stylesheet">
 </head>
 <body>
 
@@ -364,7 +377,7 @@ function syncSourceOptions(){
   sel.value = list.some(r => r.id === cur) ? cur : '';
 }
 const jurisSources = j => SRC_META.filter(r => (r.jurisdiction || 'other') === j).map(r => r.id);
-const LIST_COLS = 'id,source_id,title,agency_code,agency_name,forecast_post_date,forecast_close_date,expected_award_date,project_start_date,top_level_agency,bureau,country_codes,states,geography_text,opportunity_type,stage,deadline,deadline_tz,deadline_rolling,deadline_text,award_ceiling,total_program_funding,value_unknown,eligibility_flag,set_aside,match_profiles,review_status,award_end_date,recipient_name,is_stale,first_seen_at,last_changed_at';
+const LIST_COLS = 'id,source_id,title,agency_code,agency_name,forecast_post_date,forecast_close_date,expected_award_date,project_start_date,top_level_agency,bureau,country_codes,states,geography_text,opportunity_type,stage,deadline,deadline_tz,deadline_rolling,deadline_text,award_ceiling,total_program_funding,value_unknown,eligibility_flag,set_aside,match_profiles,review_status,award_end_date,recipient_name,is_stale,first_seen_at,last_changed_at,sticky_note,sticky_by,sticky_at';
 let profiles = [], session = null, current = null;
 
 // ── helpers ──
@@ -397,13 +410,54 @@ function dueText(o){
   const d = new Date(o.deadline).toLocaleDateString('en-US', { month:'short', day:'numeric' });
   return days < 0 ? 'Closed ' + d : `Due ${d}`;
 }
+// ── sticky notes: a quick status note on an opportunity, like the CPTA tracker's ──
+const STICKY = {};   // id -> { note, by, at } so popovers work from any view
+const stickyBtn = (o, line) => { STICKY[o.id] = { note: o.sticky_note, by: o.sticky_by, at: o.sticky_at, title: o.title };
+  return `<button class="sticky-n${line ? ' line' : ''}" title="Sticky note${o.sticky_by ? ' · ' + esc(whoName(o.sticky_by)) : ''} — click to read or edit" onclick="event.stopPropagation();openSticky(this,'${o.id}')">${esc(o.sticky_note)}</button>`; };
+const addNoteBtn = o => { STICKY[o.id] = STICKY[o.id] || { note: null, title: o.title }; return `<button class="addnote" title="Add a sticky note" onclick="event.stopPropagation();openSticky(this,'${o.id}')">+ note</button>`; };
+let TEAM_NAMES = {};
+const whoName = e => TEAM_NAMES[(e || '').toLowerCase()] || String(e || '').split('@')[0];
+async function loadTeamNames(){ const { data } = await db.from('team_members').select('email,name'); (data || []).forEach(t => TEAM_NAMES[t.email] = (t.name || '').split(' ')[0] || t.email.split('@')[0]); }
+function closeSticky(){ document.getElementById('sticky-pop')?.remove(); document.removeEventListener('keydown', stickyKeys, true); }
+function stickyKeys(e){ if (e.key === 'Escape') closeSticky(); if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); saveSticky(); } }
+function openSticky(el, id){
+  closeSticky();
+  const s = STICKY[id] || {}; const r = el.getBoundingClientRect();
+  const pop = document.createElement('div'); pop.id = 'sticky-pop'; pop.dataset.id = id;
+  pop.innerHTML = `<textarea id="sp-text" placeholder="Quick status, next step, who's on it…">${esc(s.note || '')}</textarea>
+    <div class="sp-meta">${s.note && s.at ? `Saved ${new Date(s.at).toLocaleDateString('en-US', { month:'short', day:'numeric' })}${s.by ? ' by ' + esc(whoName(s.by)) : ''} · ` : ''}⌘↵ saves · Esc closes</div>
+    <div class="sp-row"><button class="btn small" onclick="saveSticky()">Save</button>${s.note ? '<button class="btn ghost small" onclick="saveSticky(true)">Remove</button>' : ''}<button class="linkbtn" style="margin-left:auto" onclick="closeSticky()">Cancel</button></div>`;
+  pop.addEventListener('click', e => e.stopPropagation());
+  document.body.appendChild(pop);
+  const left = Math.min(Math.max(8, r.left), window.innerWidth - 316), top = r.bottom + 6 + 230 > window.innerHeight ? Math.max(8, r.top - 236) : r.bottom + 6;
+  pop.style.left = left + 'px'; pop.style.top = top + 'px';
+  const ta = document.getElementById('sp-text'); ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length);
+  document.addEventListener('keydown', stickyKeys, true);
+  setTimeout(() => document.addEventListener('click', function off(e){ if (!document.getElementById('sticky-pop')?.contains(e.target)) { closeSticky(); document.removeEventListener('click', off); } }), 0);
+}
+async function saveSticky(remove){
+  const pop = document.getElementById('sticky-pop'); if (!pop) return;
+  const id = pop.dataset.id, text = remove ? '' : document.getElementById('sp-text').value.trim();
+  const me = session?.user?.email || null, now = new Date().toISOString();
+  const patch = text ? { sticky_note: text, sticky_by: me, sticky_at: now } : { sticky_note: null, sticky_by: null, sticky_at: null };
+  const { error } = await db.from('scan_opportunities').update(patch).eq('id', id);
+  if (error) return toast('Could not save the note: ' + error.message);
+  db.from('scan_sticky_log').insert({ opportunity_id: id, note: text || null, by_email: me }).then(() => {});
+  STICKY[id] = { ...(STICKY[id] || {}), note: text || null, by: me, at: now };
+  closeSticky(); toast(text ? 'Note saved' : 'Note removed');
+  const v = document.querySelector('.view.on')?.id;
+  if (v === 'v-dash') loadDash(); else if (v === 'v-opps') loadOpps();
+  if (current?.id === id) openDetail(id);
+}
+
 function oppCard(o, a, vd){
   const val = o.award_ceiling ?? o.total_program_funding;
   return `<div class="oc" onclick="openDetail('${o.id}')">
+    ${o.sticky_note ? stickyBtn(o) : ''}
     <div class="top"><span class="fit ${a.fit_score >= 60 ? 'fit-hi' : 'fit-mid'}">${a.fit_score}</span><div class="ttl" style="flex:1">${ax(o.title)}</div><span data-star="${o.id}">${starBtn(o.id)}</span></div>
     <div class="meta">${ax(agencyShort(o))} · ${esc(SOURCES[o.source_id] || o.source_id)}</div>
     <div class="meta">${esc(a.recommended_role || '')}${val ? ' · ' + money(Number(val)) : ''} · ${dueText(o)}${o.expected_award_date ? ' · ' + awardText(o) : ''}</div>
-    <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">${eligPill(o)} ${fbSummary(vd)}<button class="linkbtn" style="margin-left:auto" onclick="toggleFb('${o.id}', event)">${vd ? 'Edit feedback' : 'Give feedback'}</button></div>
+    <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">${eligPill(o)} ${fbSummary(vd)}${o.sticky_note ? '' : addNoteBtn(o)}<button class="linkbtn" style="margin-left:auto" onclick="toggleFb('${o.id}', event)">${vd ? 'Edit feedback' : 'Give feedback'}</button></div>
     <div id="fbw-${o.id}" hidden>${fbForm(o.id, a.fit_score, vd)}</div>
   </div>`;
 }
@@ -949,7 +1003,7 @@ function show(v){
 let started = false;
 async function init(){
   if (started) return; started = true;
-  await Promise.all([loadProfiles(), loadSourceMeta(), loadWatches()]);
+  await Promise.all([loadProfiles(), loadSourceMeta(), loadWatches(), loadTeamNames()]);
   refreshBell();
   const sel = document.getElementById('f-profile');
   profiles.forEach(p => sel.insertAdjacentHTML('beforeend', `<option value="${p.id}">${esc(p.name)}</option>`));
@@ -986,7 +1040,7 @@ async function loadDash(){
     card('New in last 7 days', nNew, "jump({fit:true})") +
     card('Due in 1–8 weeks', nRunway, "jump({fit:true})") +
     card('Considering / pursuing', nReview, "jump({review:'reviewing', fit:true})");
-  const { data: top0 } = await db.from('scan_assessments').select('fit_score,recommended_role,opportunity_id,scan_opportunities!inner(id,title,source_id,stage,is_stale,review_status,deadline,deadline_rolling,deadline_text,deadline_tz,award_end_date,top_level_agency,bureau,agency_name,award_ceiling,total_program_funding,eligibility_flag,set_aside,forecast_close_date,expected_award_date)').not('fit_score','is',null).in('scan_opportunities.stage',['active','upcoming']).eq('scan_opportunities.is_stale', false).neq('scan_opportunities.review_status','pass').order('fit_score', { ascending:false }).limit(30);
+  const { data: top0 } = await db.from('scan_assessments').select('fit_score,recommended_role,opportunity_id,scan_opportunities!inner(id,title,sticky_note,sticky_by,sticky_at,source_id,stage,is_stale,review_status,deadline,deadline_rolling,deadline_text,deadline_tz,award_end_date,top_level_agency,bureau,agency_name,award_ceiling,total_program_funding,eligibility_flag,set_aside,forecast_close_date,expected_award_date)').not('fit_score','is',null).in('scan_opportunities.stage',['active','upcoming']).eq('scan_opportunities.is_stale', false).neq('scan_opportunities.review_status','pass').order('fit_score', { ascending:false }).limit(30);
   const top = (top0||[]).filter(a => fbmap[a.opportunity_id]?.decision !== 'pass' && a.fit_score >= RELEVANT).slice(0, 12);
   document.getElementById('topfit-list').innerHTML = top.length ? `<div class="fitcards">${top.map(a => oppCard(a.scan_opportunities, a, fbmap[a.opportunity_id])).join('')}</div>` : '<div class="empty">No open opportunities score ' + RELEVANT + ' or higher right now. Lower-scoring items are stored; ask Claude to query them.</div>';
   const { data: soon0 } = await matchedOpen(db.from('scan_opportunities').select(LIST_COLS)).or(`deadline.gte.${iso(7)},forecast_close_date.gte.${iso(7).slice(0,10)}`).limit(150);
@@ -1065,9 +1119,10 @@ async function loadOpps(){
   document.getElementById('opps-table').innerHTML = rows.map(o => { const a = amap[o.id] || {}; const val = o.award_ceiling ?? o.total_program_funding; return `<div class="li ${current?.id === o.id ? 'sel' : ''}" id="li-${o.id}" onclick="openDetail('${o.id}')">
     <div class="fitcol"><span class="fit ${a.fit_score >= 60 ? 'fit-hi' : 'fit-mid'}">${a.fit_score ?? '—'}</span><div class="sub">${esc(a.recommended_role || '')}</div></div>
     <div class="body"><div style="display:flex;gap:6px;align-items:flex-start"><div class="ttl" style="flex:1">${ax(o.title)}</div><span data-star="${o.id}">${starBtn(o.id)}</span></div>
+      ${o.sticky_note ? stickyBtn(o, true) : ''}
       <div class="meta">${ax(agencyShort(o))} · ${esc(SOURCES[o.source_id] || o.source_id)}</div>
       <div class="meta">${dueText(o)}${o.expected_award_date ? ' · ' + awardText(o) : ''}${val ? ' · ' + money(Number(val)) : ''}${geo(o) ? ' · ' + geo(o) : ''}</div>
-      <div style="display:flex;gap:5px;flex-wrap:wrap">${area ? areaPill(o, area) : ''} ${eligPill(o)} ${fbSummary(fbm[o.id])} ${o.review_status === 'in_pipeline' ? '<span class="pill p-ok">in pipeline</span>' : ''}</div></div>
+      <div style="display:flex;gap:5px;flex-wrap:wrap">${area ? areaPill(o, area) : ''} ${eligPill(o)} ${fbSummary(fbm[o.id])} ${o.review_status === 'in_pipeline' ? '<span class="pill p-ok">in pipeline</span>' : ''}${o.sticky_note ? '' : addNoteBtn(o)}</div></div>
   </div>`; }).join('');
 }
 
@@ -1103,6 +1158,7 @@ async function openDetail(id){
     ${usePane ? '' : '<button class="close" onclick="closeDrawer()">×</button>'}
     <div class="sub">${esc(SOURCES[o.source_id])} · ${esc((o.opportunity_type||'').replace(/_/g,' '))} ${o.solicitation_number ? '· ' + esc(o.solicitation_number) : ''}</div>
     <h2>${ax(o.title)}</h2>
+    ${o.sticky_note ? stickyBtn(o) : `<div>${addNoteBtn(o).replace('class="addnote"', 'class="addnote" style="visibility:visible"')}</div>`}
     <div>${stagePill(o.stage)} ${eligPill(o)} ${reviewPill(o.review_status)} ${o.is_stale ? '<span class="pill p-check">stale</span>' : ''} ${o.no_longer_listed ? '<span class="pill p-check">no longer listed</span>' : ''}</div>
     <div class="actions">
       <span data-star-btn="${o.id}"><button class="btn ghost small" onclick="toggleWatch('${o.id}', event).then(() => openDetail('${o.id}'))">${WATCH[o.id] ? '★ Watching' : '☆ Watch'}</button></span>
