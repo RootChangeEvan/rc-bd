@@ -505,6 +505,19 @@ function funderKey(o){
 }
 const funderFull = k => ACRONYMS[k] || (k === 'State' ? 'U.S. Department of State' : k === 'California' ? 'State of California agencies (California Grants Portal)' : k === 'World Bank' ? 'World Bank-financed projects (consulting notices from borrower agencies)' : k);
 let FUNDER_FILTER = null;
+// Dashboard number boxes: the Opportunities list shows exactly what the box counted
+let DASH_FILTER = null;
+const DASH_LABEL = { fit: 'Open, fit {f}+', new: 'New in the last 7 days', runway: 'Due in 1–8 weeks', review: 'Considering or pursuing' };
+const DASH_NOTE = { fit: 'Every open opportunity at this fit, across all sources (passed ones left out)', new: 'First found by the scanner in the last 7 days', runway: 'Deadline (or forecast close) 7 to 60 days away', review: 'Marked Considering or Pursuing' };
+function dashKeep(o){
+  if (!DASH_FILTER) return true;
+  if (!['active','upcoming'].includes(o.stage)) return false;
+  const day = 864e5, now = Date.now();
+  if (DASH_FILTER === 'new') return Date.parse(o.first_seen_at) >= now - 7 * day;
+  if (DASH_FILTER === 'runway') { const e = effDue(o); return !!e && e.t >= now + 7 * day && e.t <= now + 60 * day; }
+  if (DASH_FILTER === 'review') return ['reviewing','pursue'].includes(o.review_status);
+  return true;
+}
 
 // ── watching: in-app alerts on opportunities you follow ──
 let WATCH = {};   // opportunity_id -> watch row
@@ -1036,10 +1049,10 @@ async function loadDash(){
   const nReview = fr.filter(o => ['reviewing','pursue'].includes(o.review_status)).length;
   const card = (k, v, f) => `<div class="card ${f?'click':''}" ${f?`onclick="${f}"`:''}><div class="k">${k}</div><div class="v">${v}</div></div>`;
   document.getElementById('stat-cards').innerHTML =
-    card('Fit ' + RELEVANT + '+ (open)', nFit, "jump({fit:true})") +
-    card('New in last 7 days', nNew, "jump({fit:true})") +
-    card('Due in 1–8 weeks', nRunway, "jump({fit:true})") +
-    card('Considering / pursuing', nReview, "jump({review:'reviewing', fit:true})");
+    card('Fit ' + RELEVANT + '+ (open)', nFit, "jump({dash:'fit', fit:true})") +
+    card('New in last 7 days', nNew, "jump({dash:'new', fit:true})") +
+    card('Due in 1–8 weeks', nRunway, "jump({dash:'runway', fit:true})") +
+    card('Considering / pursuing', nReview, "jump({dash:'review', fit:true})");
   const { data: top0 } = await db.from('scan_assessments').select('fit_score,recommended_role,opportunity_id,scan_opportunities!inner(id,title,sticky_note,sticky_by,sticky_at,source_id,stage,is_stale,review_status,deadline,deadline_rolling,deadline_text,deadline_tz,award_end_date,top_level_agency,bureau,agency_name,award_ceiling,total_program_funding,eligibility_flag,set_aside,forecast_close_date,expected_award_date)').not('fit_score','is',null).in('scan_opportunities.stage',['active','upcoming']).eq('scan_opportunities.is_stale', false).neq('scan_opportunities.review_status','pass').order('fit_score', { ascending:false }).limit(30);
   const top = (top0||[]).filter(a => fbmap[a.opportunity_id]?.decision !== 'pass' && a.fit_score >= RELEVANT).slice(0, 12);
   document.getElementById('topfit-list').innerHTML = top.length ? `<div class="fitcards">${top.map(a => oppCard(a.scan_opportunities, a, fbmap[a.opportunity_id])).join('')}</div>` : '<div class="empty">No open opportunities score ' + RELEVANT + ' or higher right now. Lower-scoring items are stored; ask Claude to query them.</div>';
@@ -1060,6 +1073,7 @@ async function loadDash(){
 function jump(f){
   ['f-q','f-profile','f-juris','f-area','f-deadline','f-elig'].forEach(id => document.getElementById(id).value = '');
   FUNDER_FILTER = f.funder || null; if (f.funder) document.getElementById('f-sort').value = 'fit';
+  DASH_FILTER = f.dash || null;
   current = null; const pane = document.getElementById('opp-pane'); if (pane) pane.innerHTML = '<div class="empty">Select an opportunity to see Claude\'s assessment and give feedback.</div>';
   syncSourceOptions(); document.getElementById('f-source').value = '';
   if (f.juris) { document.getElementById('f-juris').value = f.juris; syncSourceOptions(); }
@@ -1071,6 +1085,7 @@ function jump(f){
   if (f.source) document.getElementById('f-source').value = f.source;
   ensureFitOption(RELEVANT); document.getElementById('f-fit').value = String(f.fit ? RELEVANT : FLOOR);
   if (f.fit) document.getElementById('f-sort').value = 'fit';
+  if (f.dash) { document.getElementById('f-profile').value = '__all'; if (f.dash === 'runway') document.getElementById('f-sort').value = 'deadline'; }   // same records the dashboard counts
   show('opps');
 }
 async function scanNow(){
@@ -1108,7 +1123,7 @@ async function loadOpps(){
   const { data, count: n, error } = await q;
   if (error) { document.getElementById('opps-table').innerHTML = `<div class="empty">Could not load: ${esc(error.message)}</div>`; return; }
   const amap = await assessMap(data.map(o => o.id));
-  let rows = data.filter(o => (amap[o.id]?.fit_score ?? -1) >= minFit && (!FUNDER_FILTER || funderKey(o) === FUNDER_FILTER));
+  let rows = data.filter(o => (amap[o.id]?.fit_score ?? -1) >= minFit && (!FUNDER_FILTER || funderKey(o) === FUNDER_FILTER) && dashKeep(o));
   if (v('f-sort') === 'fit') rows.sort((a, b) => (amap[b.id]?.fit_score ?? -1) - (amap[a.id]?.fit_score ?? -1));
   document.getElementById('opp-count').textContent = `${n ?? 0} ${n === 1 ? 'record' : 'records'}${n > 500 ? ' (first 500 shown)' : ''}`;
   document.getElementById('opp-count').textContent = `${rows.length} with fit ${minFit}+`;
@@ -1132,6 +1147,7 @@ function renderOppsHeading(area, n, minFit){
   if (area) { const label = AREAS.find(a => a[0] === area)[1];
     parts.push({ color: AREA_COLORS[area], title: label, note: `Open opportunities where ${label} is a substantial or central part of the work, across all sources`, area, clear: `document.getElementById('f-area').value='';loadOpps()` }); }
   if (FUNDER_FILTER) parts.push({ color: '#0C447C', title: ACRONYMS[FUNDER_FILTER] ? `<abbr title="${esc(ACRONYMS[FUNDER_FILTER])}">${esc(FUNDER_FILTER)}</abbr> <span style="font-weight:400;font-size:14px">${esc(ACRONYMS[FUNDER_FILTER])}</span>` : esc(funderFull(FUNDER_FILTER)), note: 'Open opportunities from this funder', clear: `FUNDER_FILTER=null;loadOpps()`, raw: true });
+  if (DASH_FILTER) parts.push({ color: '#444441', title: DASH_LABEL[DASH_FILTER].replace('{f}', minFit), note: DASH_NOTE[DASH_FILTER], clear: `DASH_FILTER=null;loadOpps()` });
   if (!parts.length) { el.innerHTML = ''; return; }
   el.innerHTML = parts.map(p => `<div class="ohead" style="border-left-color:${p.color}">
     <div><h2>${p.raw ? p.title : esc(p.title)}</h2><div class="sub">${n} ${n === 1 ? 'opportunity' : 'opportunities'} at fit ${minFit}+ · ${esc(p.note)}</div></div>
