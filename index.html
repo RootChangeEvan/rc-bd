@@ -170,6 +170,9 @@
   .sub-add-row { display: flex; gap: 8px; margin-bottom: 1.25rem; }
   .sub-input { border: 1px solid var(--border-strong); border-radius: var(--radius); padding: 8px 10px; font-size: 13px; font-family: inherit; background: var(--surface); color: var(--text); min-width: 0; }
   .sub-input:focus { outline: none; border-color: var(--blue); }
+  .pw-wrap { position: relative; display: block; } .pw-wrap input { width: 100%; box-sizing: border-box; padding-right: 34px; }
+  .pw-eye { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); background: none; border: none; cursor: pointer; font-size: 15px; opacity: .55; padding: 2px; line-height: 1; }
+  .pw-eye:hover, .pw-eye.on { opacity: 1; }
   .sub-add-row input { flex: 1; border: 1px solid var(--border-strong); border-radius: var(--radius); padding: 8px 12px; font-size: 13px; font-family: inherit; background: var(--surface); color: var(--text); }
   .sub-add-row input:focus { outline: none; border-color: var(--blue); }
   .sub-add-row input.success { border-color: var(--green); background: var(--green-light); }
@@ -331,7 +334,7 @@
       <form onsubmit="teamAdd();return false;" style="display:grid;grid-template-columns:1.1fr 1.4fr 1.2fr auto auto;gap:8px;margin:14px 0 18px">
         <input class="sub-input" id="tm-name" placeholder="Name">
         <input class="sub-input" id="tm-email" type="email" placeholder="email@rootchange.org" autocomplete="off">
-        <input class="sub-input" id="tm-pass" type="password" placeholder="Password (10+ characters)" autocomplete="new-password">
+        <span class="pw-wrap"><input class="sub-input" id="tm-pass" type="password" placeholder="Password (10+ characters)" autocomplete="new-password"><button type="button" class="pw-eye" title="Show password" onclick="pwEye(this)">👁</button></span>
         <select class="sub-input" id="tm-role"><option value="member">Member</option><option value="admin">Admin</option></select>
         <button class="btn-primary" type="submit">+ Add person</button>
       </form>
@@ -538,6 +541,7 @@ async function rcChangePw() {
   if (error) { m.textContent = 'Could not change it: ' + error.message; return; }
   document.getElementById('rc-pw-dlg').style.display = 'none'; showToast('Password changed');
 }
+function pwEye(btn){ const i = btn.previousElementSibling; const show = i.type === 'password'; i.type = show ? 'text' : 'password'; btn.classList.toggle('on', show); btn.title = show ? 'Hide password' : 'Show password'; i.focus(); }
 // ── TEAM (admins) ──
 async function teamCall(body) {
   const r = await fetch(SUPABASE_URL + '/functions/v1/team-admin', { method: 'POST', headers: { 'Authorization': 'Bearer ' + RC_TOKEN, 'apikey': SUPABASE_ANON, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
@@ -566,6 +570,7 @@ async function teamAdd() {
   if (!email) { showToast('Enter an email'); return; }
   const j = await teamCall({ action: 'add', name, email, password, role }); if (!j) return;
   ['tm-name','tm-email','tm-pass'].forEach(id => document.getElementById(id).value = '');
+  const tp = document.getElementById('tm-pass'); tp.type = 'password'; tp.nextElementSibling?.classList.remove('on');
   showToast(j.created_account ? `Account created for ${email}` : `${email} added to the team`); loadTeam();
 }
 async function teamAddExisting(email) { const name = prompt('Name for ' + email + ' (optional):', '') ; if (name === null) return; const j = await teamCall({ action: 'add', email, name }); if (j) { showToast(email + ' added to the team'); loadTeam(); } }
