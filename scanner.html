@@ -110,6 +110,16 @@
   .fitcards { display:grid; grid-template-columns:repeat(auto-fill,minmax(290px,1fr)); gap:10px; }
   .oc { border:1px solid var(--border); border-radius:10px; padding:10px 12px; background:#fff; cursor:pointer; display:flex; flex-direction:column; gap:3px; }
   .oc:hover { border-color:var(--blue); }
+  .glance { font-size:13.5px; color:#444; margin:-4px 0 8px; }
+  .learn-wrap { margin:12px 0 16px; border:1px solid var(--line, #e6e4de); border-radius:10px; overflow:hidden; }
+  .learn { border-top:1px solid var(--line, #e6e4de); } .learn:first-child { border-top:none; }
+  .learn > summary { list-style:none; cursor:pointer; padding:10px 14px; display:flex; gap:8px; align-items:center; font-size:13.5px; background:#fbfaf7; }
+  .learn > summary::-webkit-details-marker { display:none; }
+  .learn > summary::before { content:'▸'; color:#999; font-size:11px; transition:transform .15s; } .learn[open] > summary::before { transform:rotate(90deg); }
+  .learn > summary:hover { background:#f4f2ec; }
+  .learn .learn-body, .learn .kq { margin:0; border:none; border-radius:0; padding:10px 14px 12px; background:#fff; }
+  .learn .kq > b:first-child, .learn .kq > b:first-child + .sub { display:none; }
+  .why > summary { cursor:pointer; font-size:12.5px; color:var(--blue); margin:10px 0 2px; }
   .sticky-n { align-self:flex-start; max-width:94%; background:#fff3a3; border:none; box-shadow:0 2px 5px rgba(60,50,0,.18); transform:rotate(-1.3deg); padding:5px 10px 6px; margin:0 0 5px 2px;
     font-family:'Caveat','Bradley Hand','Segoe Print',cursive; font-size:18px; line-height:1.12; color:#3b3612; text-align:left; cursor:pointer;
     display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden; white-space:pre-line; }
@@ -615,6 +625,8 @@ async function renderKQ(oid){
   const el = document.getElementById('kq-box'); if (!el) return;
   const { data } = await db.from('scan_questions').select('*').eq('opportunity_id', oid).order('created_at');
   const qs = data || [];
+  const ks = document.getElementById('kq-sum'); if (ks && qs.length) { const ans = qs.filter(q => q.status === 'answered').length, open = qs.filter(q => ['open','investigating','failed'].includes(q.status)).length;
+    ks.textContent = [ans ? `${ans} answered` : '', open ? `${open} open` : ''].filter(Boolean).join(' · ') || `${qs.length} resolved`; if (open || ans) ks.closest('details').open = true; }
   el.innerHTML = `<b style="font-size:13px">Key questions</b> <span class="sub">· what would you need to know to decide? Claude can research it.</span>
     ${qs.map(kqItem).join('')}
     <div class="kq-add"><textarea id="kq-text" placeholder="e.g. What would it take for us to be competitive without opioid-specific expertise?"></textarea>
@@ -796,6 +808,7 @@ async function renderOppPartners(o){
   const known = rows.filter(r => r.basis === 'works_with_funder'), winners = rows.filter(r => r.basis !== 'works_with_funder');
   const line = r => `<div class="pp"><span class="nm" onclick="openPartner('${r.scan_partners.id}')">${ax(r.scan_partners.name)}</span> ${relPill(r.scan_partners.relationship)} ${r.scan_partners.on_watchlist ? '<span class="sub">★</span>' : ''}<div class="sub">${esc(basisText(r))}</div></div>`;
   const federal = ['grantsgov','sam'].includes(o.source_id);
+  const os = document.getElementById('op-sum'); if (os) os.textContent = rows.length ? `${rows.length} found` : 'none found yet';
   el.innerHTML = `<b style="font-size:13px">Likely partners</b> <span class="sub">· who could help you win this</span>
     ${known.length ? `<div style="margin-top:6px"><div class="sub" style="font-weight:600">Your partners already working with this funder</div>${known.map(line).join('')}</div>` : ''}
     ${winners.length ? `<div style="margin-top:8px"><div class="sub" style="font-weight:600">Past winners of this program (last 5 years)</div>${winners.map(line).join('')}</div>` : ''}
@@ -1174,6 +1187,7 @@ async function openDetail(id){
     ${usePane ? '' : '<button class="close" onclick="closeDrawer()">×</button>'}
     <div class="sub">${esc(SOURCES[o.source_id])} · ${esc((o.opportunity_type||'').replace(/_/g,' '))} ${o.solicitation_number ? '· ' + esc(o.solicitation_number) : ''}</div>
     <h2>${ax(o.title)}</h2>
+    <div class="glance">${[ax(agencyShort(o)), dueText(o), (o.award_ceiling ?? o.total_program_funding) != null ? 'up to ' + money(Number(o.award_ceiling ?? o.total_program_funding)) : '', o.expected_award_date ? 'award ~' + fdate(o.expected_award_date) : ''].filter(Boolean).join(' · ')}</div>
     ${o.sticky_note ? stickyBtn(o) : `<div>${addNoteBtn(o).replace('class="addnote"', 'class="addnote" style="visibility:visible"')}</div>`}
     <div>${stagePill(o.stage)} ${eligPill(o)} ${reviewPill(o.review_status)} ${o.is_stale ? '<span class="pill p-check">stale</span>' : ''} ${o.no_longer_listed ? '<span class="pill p-check">no longer listed</span>' : ''}</div>
     <div class="actions">
@@ -1182,10 +1196,13 @@ async function openDetail(id){
       ${o.review_status && o.review_status !== 'new' ? `<button class="btn ghost small" onclick="setStatus('new')">Reset status</button>` : ''}
       ${o.pipeline_opportunity_id ? `<span class="pill p-ok" style="align-self:center">In BD pipeline (#${o.pipeline_opportunity_id})</span>` : `<button class="btn small" onclick="openPipe()">Send to pipeline</button>`}
     </div>
-    ${asmt && asmt.fit_score != null ? `<div class="assess" style="padding:10px 14px"><b style="font-size:13px">Your feedback</b> <span class="sub">· trains the scoring</span>${fbForm(o.id, asmt.fit_score, vd)}</div>` : ''}
-    <div class="kq" id="kq-box"><span class="sub">Loading questions…</span></div>
-    <div class="kq" id="op-box"><span class="sub">Loading partners…</span></div>
     ${assessBlock(asmt, vd, o.id)}
+    <div class="learn-wrap">
+      ${asmt && asmt.fit_score != null ? `<details class="learn" ${vd && (vd.fit_rating || vd.decision) ? '' : 'open'}><summary><b>Your feedback</b> ${fbSummary(vd) || '<span class="sub">not given yet · trains the scoring</span>'}</summary>
+        <div class="learn-body">${fbForm(o.id, asmt.fit_score, vd)}</div></details>` : ''}
+      <details class="learn"><summary><b>Key questions</b> <span class="sub" id="kq-sum">what would you need to know to decide?</span></summary><div class="kq" id="kq-box"><span class="sub">Loading questions…</span></div></details>
+      <details class="learn"><summary><b>Likely partners</b> <span class="sub" id="op-sum">who could help you win this</span></summary><div class="kq" id="op-box"><span class="sub">Loading partners…</span></div></details>
+    </div>
     <div class="kv">
       <div>Agency</div><div>${agency(o)}</div>
       ${isAward ? `<div>Recipient</div><div>${esc(o.recipient_name)} ${o.recipient_uei ? '<span class="sub">UEI ' + esc(o.recipient_uei) + '</span>' : ''}</div><div>Award period</div><div>${fdate(o.award_start_date)} – ${fdate(o.award_end_date)}</div>${amt('Award amount', o.award_ceiling)}` :
@@ -1222,9 +1239,11 @@ function assessBlock(a, vd, oid){
       <button class="btn ghost small" style="margin-left:auto" id="assess-btn" onclick="runAssess()">Re-assess</button></div>
     <p style="margin:12px 0 6px">${esc(a.summary)}</p>
     <p style="margin:6px 0"><b>Root Change contribution:</b> ${esc(a.rc_contribution)}</p>
+    <details class="why"><summary>Why this score: dimensions, evidence and gaps</summary>
     <div style="margin:12px 0">${Object.entries(DIM_LABELS).map(([k,l]) => `<div class="dim"><span>${l}</span><span class="bar"><i style="width:${a.dimensions?.[k] ?? 0}%"></i></span><span>${a.dimensions?.[k] ?? '—'}</span></div>`).join('')}</div>
     <b>Evidence</b>${(a.evidence||[]).map(e => `<div class="ev">${e.verified ? '✓' : '<span title="Quote not found word-for-word in the notice">⚠</span>'} ${esc(e.point)}${e.quote ? ` <q>${esc(e.quote)}</q>` : ''}</div>`).join('') || '<div class="sub">None.</div>'}
     <div class="grid2" style="margin-top:10px"><div><b>Gaps</b>${list(a.gaps)}</div><div><b>Eligibility concerns</b>${list(a.eligibility_concerns)}</div></div>
+    </details>
     <div class="note" style="margin-top:10px">Screening heuristic, not a probability of winning. ✓ = quote found word-for-word in the notice. ${esc(a.model || '')} · ${fdate(a.created_at)}</div>
   </div>`;
 }
