@@ -119,6 +119,9 @@
   .learn > summary:hover { background:#f4f2ec; }
   .learn .learn-body, .learn .kq { margin:0; border:none; border-radius:0; padding:10px 14px 12px; background:#fff; }
   .learn .kq > b:first-child, .learn .kq > b:first-child + .sub { display:none; }
+  .kq-ans > summary { cursor:pointer; font-size:13px; color:var(--blue); margin:4px 0; list-style:none; }
+  .kq-ans > summary::-webkit-details-marker { display:none; } .kq-ans > summary::before { content:'▸ '; } .kq-ans[open] > summary::before { content:'▾ '; }
+  .kq-ans[open] > summary .sub { display:none; }
   .why > summary { cursor:pointer; font-size:12.5px; color:var(--blue); margin:10px 0 2px; }
   .sticky-n { align-self:flex-start; max-width:94%; background:#fff3a3; border:none; box-shadow:0 2px 5px rgba(60,50,0,.18); transform:rotate(-1.3deg); padding:5px 10px 6px; margin:0 0 5px 2px;
     font-family:'Caveat','Bradley Hand','Segoe Print',cursive; font-size:18px; line-height:1.12; color:#3b3612; text-align:left; cursor:pointer;
@@ -613,7 +616,7 @@ function kqItem(q){
   const usedLine = q.status === 'answered' ? [used.full_notice ? 'full funding notice' : 'notice summary only', used.past_awards ? `${used.past_awards} past awards` : null, used.web_search ? 'web search' : null].filter(Boolean).join(' · ') : '';
   return `<div class="kq-item" id="kq-${q.id}">
     <div class="kq-q">${esc(q.question)}<span class="qpill">${esc((QTYPES.find(t => t[0] === q.qtype) || [, 'General'])[1])}</span><span class="qpill ${q.status}">${q.status === 'investigating' ? 'Investigating… (about a minute)' : q.status}</span></div>
-    ${q.status === 'answered' ? `<div class="kq-a">${mdHtml(q.answer)}</div><div class="kq-src">Based on: ${esc(usedLine)} · ${fdate(q.answered_at)}${(q.sources||[]).length ? '<br>Sources: ' + q.sources.map(s => `<a href="${esc(s.url)}" target="_blank" rel="noopener">${esc((s.title || s.url).slice(0, 70))}</a>`).join(' · ') : ''}</div>` : ''}
+    ${q.status === 'answered' ? `<details class="kq-ans"><summary>Claude's answer <span class="sub">· ${esc(shortAns(q.answer))}</span></summary><div class="kq-a">${mdHtml(q.answer)}</div><div class="kq-src">Based on: ${esc(usedLine)} · ${fdate(q.answered_at)}${(q.sources||[]).length ? '<br>Sources: ' + q.sources.map(s => `<a href="${esc(s.url)}" target="_blank" rel="noopener">${esc((s.title || s.url).slice(0, 70))}</a>`).join(' · ') : ''}</div></details>` : ''}
     ${q.status === 'failed' ? `<div class="sub" style="color:var(--red)">Investigation failed: ${esc(q.error || '')}</div>` : ''}
     <div style="display:flex;gap:10px;margin-top:6px">
       ${q.status !== 'investigating' ? `<button class="linkbtn" onclick="investigateQ('${q.id}')">${q.status === 'answered' ? 'Re-investigate' : 'Investigate with Claude'}</button>` : ''}
@@ -621,12 +624,14 @@ function kqItem(q){
       <button class="linkbtn" style="color:var(--muted)" onclick="deleteQ('${q.id}')">Delete</button></div>
   </div>`;
 }
+// first sentence of an answer (its "Short answer"), for the folded view
+const shortAns = t => { const m = String(t || '').replace(/\*\*Short answer:\*\*/i, '').replace(/[#*_`>]/g, '').trim().split(/(?<=[.!?])\s/)[0] || ''; return m.length > 140 ? m.slice(0, 137) + '…' : m; };
 async function renderKQ(oid){
   const el = document.getElementById('kq-box'); if (!el) return;
   const { data } = await db.from('scan_questions').select('*').eq('opportunity_id', oid).order('created_at');
   const qs = data || [];
   const ks = document.getElementById('kq-sum'); if (ks && qs.length) { const ans = qs.filter(q => q.status === 'answered').length, open = qs.filter(q => ['open','investigating','failed'].includes(q.status)).length;
-    ks.textContent = [ans ? `${ans} answered` : '', open ? `${open} open` : ''].filter(Boolean).join(' · ') || `${qs.length} resolved`; if (open || ans) ks.closest('details').open = true; }
+    ks.textContent = [ans ? `${ans} answered` : '', open ? `${open} open` : ''].filter(Boolean).join(' · ') || `${qs.length} resolved`; if (open) ks.closest('details').open = true; }
   el.innerHTML = `<b style="font-size:13px">Key questions</b> <span class="sub">· what would you need to know to decide? Claude can research it.</span>
     ${qs.map(kqItem).join('')}
     <div class="kq-add"><textarea id="kq-text" placeholder="e.g. What would it take for us to be competitive without opioid-specific expertise?"></textarea>
