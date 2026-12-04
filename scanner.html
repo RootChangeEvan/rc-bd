@@ -122,6 +122,10 @@
   .kq-ans > summary { cursor:pointer; font-size:13px; color:var(--blue); margin:4px 0; list-style:none; }
   .kq-ans > summary::-webkit-details-marker { display:none; } .kq-ans > summary::before { content:'▸ '; } .kq-ans[open] > summary::before { content:'▾ '; }
   .kq-ans[open] > summary .sub { display:none; }
+  #brief-dlg { position:fixed; inset:0; background:rgba(0,0,0,.28); z-index:500; display:flex; align-items:center; justify-content:center; }
+  #brief-dlg .bd-card { background:#fff; border-radius:12px; padding:20px 22px; width:460px; max-width:92vw; box-shadow:0 20px 50px rgba(0,0,0,.25); }
+  #brief-dlg textarea, #brief-dlg input:not([type=checkbox]) { width:100%; box-sizing:border-box; border:1px solid #ddd; border-radius:8px; padding:8px 10px; font:inherit; font-size:13px; margin:4px 0 6px; }
+  .bf-opt { display:flex; gap:8px; align-items:center; font-size:13px; margin:5px 0; }
   .why > summary { cursor:pointer; font-size:12.5px; color:var(--blue); margin:10px 0 2px; }
   .sticky-n { align-self:flex-start; max-width:94%; background:#fff3a3; border:none; box-shadow:0 2px 5px rgba(60,50,0,.18); transform:rotate(-1.3deg); padding:5px 10px 6px; margin:0 0 5px 2px;
     font-family:'Caveat','Bradley Hand','Segoe Print',cursive; font-size:18px; line-height:1.12; color:#3b3612; text-align:left; cursor:pointer;
@@ -430,7 +434,8 @@ const stickyBtn = (o, line) => { STICKY[o.id] = { note: o.sticky_note, by: o.sti
 const addNoteBtn = o => { STICKY[o.id] = STICKY[o.id] || { note: null, title: o.title }; return `<button class="addnote" title="Add a sticky note" onclick="event.stopPropagation();openSticky(this,'${o.id}')">+ note</button>`; };
 let TEAM_NAMES = {};
 const whoName = e => TEAM_NAMES[(e || '').toLowerCase()] || String(e || '').split('@')[0];
-async function loadTeamNames(){ const { data } = await db.from('team_members').select('email,name'); (data || []).forEach(t => TEAM_NAMES[t.email] = (t.name || '').split(' ')[0] || t.email.split('@')[0]); }
+let TEAM_FULL = {};
+async function loadTeamNames(){ const { data } = await db.from('team_members').select('email,name'); (data || []).forEach(t => { TEAM_NAMES[t.email] = (t.name || '').split(' ')[0] || t.email.split('@')[0]; TEAM_FULL[t.email] = t.name || ''; }); }
 function closeSticky(){ document.getElementById('sticky-pop')?.remove(); document.removeEventListener('keydown', stickyKeys, true); }
 function stickyKeys(e){ if (e.key === 'Escape') closeSticky(); if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); saveSticky(); } }
 function openSticky(el, id){
@@ -1174,6 +1179,82 @@ function renderOppsHeading(area, n, minFit){
 }
 
 // ── detail ──
+// ── One-page brief: a printable summary to send a colleague for their view ──
+let CUR_ASMT = null, CUR_VD = null;
+function openBrief(){
+  document.getElementById('brief-dlg')?.remove();
+  const d = document.createElement('div'); d.id = 'brief-dlg';
+  d.innerHTML = `<div class="bd-card"><h3 style="margin:0 0 4px">One-page brief for a colleague</h3>
+    <div class="sub" style="margin-bottom:12px">Opens a printable page. Choose <b>Save as PDF</b> in the print dialog, then send the file. It doesn't link to the scanner.</div>
+    <label class="sub">What would you like their view on? <span style="opacity:.7">(appears at the top)</span></label>
+    <textarea id="bf-ask" rows="3" placeholder="e.g. Is this worth a bid with us as a sub to a HUD TA firm? Who would you call first?"></textarea>
+    <label class="bf-opt"><input type="checkbox" id="bf-fit" checked> Include the fit score and suggested role</label>
+    <label class="bf-opt"><input type="checkbox" id="bf-q" checked> Include our key questions (short answers)</label>
+    <label class="bf-opt"><input type="checkbox" id="bf-ours"> Include our internal view (your feedback comment and sticky note)</label>
+    <label class="sub" style="margin-top:8px;display:block">Your name on the brief</label>
+    <input id="bf-from" value="${esc(TEAM_FULL[(session?.user?.email || '').toLowerCase()] || '')}">
+    <div style="display:flex;gap:8px;margin-top:14px"><button class="btn small" onclick="makeBrief()">Create brief</button><button class="btn ghost small" onclick="document.getElementById('brief-dlg').remove()">Cancel</button></div></div>`;
+  d.addEventListener('click', e => { if (e.target === d) d.remove(); });
+  document.body.appendChild(d); document.getElementById('bf-ask').focus();
+}
+async function makeBrief(){
+  const o = current, a = CUR_ASMT || {}, vd = CUR_VD; if (!o) return;
+  const ask = document.getElementById('bf-ask').value.trim(), withFit = document.getElementById('bf-fit').checked,
+        withQ = document.getElementById('bf-q').checked, ours = document.getElementById('bf-ours').checked, from = document.getElementById('bf-from').value.trim();
+  const w = window.open('', '_blank'); if (!w) return toast('Your browser blocked the new window. Allow pop-ups for this page and try again.', 6000);
+  document.getElementById('brief-dlg')?.remove();
+  let qs = [];
+  if (withQ) { const { data } = await db.from('scan_questions').select('question,status,answer').eq('opportunity_id', o.id).neq('status', 'closed').order('created_at'); qs = (data || []).slice(0, 4); }
+  const e = t => String(t ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+  const clip = (t, n) => { t = String(t || '').replace(/\s+/g, ' ').trim(); return t.length > n ? t.slice(0, n - 1).replace(/\s+\S*$/, '') + '…' : t; };
+  const val = o.award_ceiling ?? o.total_program_funding;
+  const facts = [
+    ['Funder', [o.top_level_agency, o.agency_name && o.agency_name !== o.top_level_agency ? o.agency_name : ''].filter(Boolean).join(' / ')],
+    ['Deadline', o.deadline_rolling ? 'Rolling' : o.deadline ? fdate(o.deadline) : o.forecast_close_date ? 'Forecast ' + fdate(o.forecast_close_date) : (o.deadline_text || 'Not stated')],
+    ['Funding', val != null ? (o.award_ceiling != null ? 'Up to ' : 'Total ') + money(Number(val)) + (o.expected_awards ? ` · ${o.expected_awards} award${o.expected_awards > 1 ? 's' : ''} expected` : '') : 'Not stated'],
+    o.expected_award_date ? ['Expected award', fdate(o.expected_award_date)] : null,
+    ['Eligibility', clip(o.eligibility_text || 'Not stated', 220)],
+    o.geography_text || (o.states || []).length || (o.country_codes || []).length ? ['Geography', clip(geo(o) || o.geography_text, 120)] : null,
+  ].filter(Boolean);
+  const ev = (a.evidence || []).slice(0, 3), gaps = [...(a.gaps || []), ...(a.eligibility_concerns || [])].slice(0, 4);
+  const today = new Date().toLocaleDateString('en-US', { month:'long', day:'numeric', year:'numeric' });
+  w.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>Opportunity brief – ${e(clip(o.title, 80))}</title>
+<style>
+  @page { size: letter; margin: 0.6in 0.65in; }
+  body { font-family: -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; color:#1f1f1d; font-size:10.5pt; line-height:1.4; margin:0; }
+  .wrap { max-width: 7.2in; margin: 0 auto; }
+  .kicker { font-size:8.5pt; letter-spacing:.08em; text-transform:uppercase; color:#6b6b68; display:flex; justify-content:space-between; border-bottom:2px solid #1f1f1d; padding-bottom:5px; }
+  h1 { font-size:16pt; line-height:1.2; margin:12px 0 4px; }
+  .ask { background:#fff6d6; border-left:4px solid #e0b400; padding:8px 12px; margin:10px 0 12px; font-size:10.5pt; }
+  .ask b { display:block; font-size:8.5pt; letter-spacing:.06em; text-transform:uppercase; color:#7a6200; margin-bottom:2px; }
+  table.facts { width:100%; border-collapse:collapse; margin:6px 0 10px; font-size:9.5pt; }
+  table.facts td { padding:3px 6px; border-bottom:1px solid #e6e4de; vertical-align:top; } table.facts td:first-child { width:1.15in; color:#6b6b68; }
+  h2 { font-size:10pt; letter-spacing:.05em; text-transform:uppercase; color:#444; margin:12px 0 4px; }
+  .fit { display:inline-block; font-weight:700; background:#e1f5ee; color:#085041; padding:1px 8px; border-radius:10px; margin-right:6px; }
+  ul { margin:3px 0 0 16px; padding:0; } li { margin:2px 0; }
+  .two { display:grid; grid-template-columns:1fr 1fr; gap:14px; }
+  .q { margin:4px 0 6px; } .q i { color:#444; }
+  .foot { margin-top:14px; padding-top:6px; border-top:1px solid #e6e4de; font-size:8pt; color:#6b6b68; }
+  .noprint { font-family:inherit; background:#f4f2ec; padding:10px 14px; margin-bottom:16px; border-radius:8px; font-size:10pt; }
+  @media print { .noprint { display:none; } }
+</style></head><body><div class="wrap">
+<div class="noprint">To save: choose <b>Save as PDF</b> as the destination in the print dialog. <button onclick="window.print()">Print / Save as PDF</button></div>
+<div class="kicker"><span>Root Change · Opportunity brief for your input</span><span>${e(today)}${from ? ' · from ' + e(from) : ''}</span></div>
+<h1>${e(o.title)}</h1>
+${ask ? `<div class="ask"><b>What I'd value your view on</b>${e(ask).replace(/\n/g, '<br>')}</div>` : ''}
+<table class="facts">${facts.map(([k, v]) => `<tr><td>${e(k)}</td><td>${e(v)}</td></tr>`).join('')}
+${o.source_url ? `<tr><td>Original notice</td><td>${e(o.source_url)}</td></tr>` : ''}</table>
+${a.summary ? `<h2>What it funds</h2><div>${e(clip(a.summary, 600))}</div>` : o.description ? `<h2>What it funds</h2><div>${e(clip(o.description, 600))}</div>` : ''}
+${a.rc_contribution ? `<h2>Where Root Change could contribute</h2><div>${withFit && a.fit_score != null ? `<span class="fit">Fit ${a.fit_score}/100</span><b>Suggested role: ${e(a.recommended_role)}.</b> ` : ''}${e(clip(a.rc_contribution, 400))}</div>` : ''}
+${ev.length || gaps.length ? `<div class="two"><div>${ev.length ? `<h2>Why it may fit</h2><ul>${ev.map(x => `<li>${e(clip(x.point, 180))}</li>`).join('')}</ul>` : ''}</div>
+  <div>${gaps.length ? `<h2>Concerns and gaps</h2><ul>${gaps.map(x => `<li>${e(clip(x, 180))}</li>`).join('')}</ul>` : ''}</div></div>` : ''}
+${qs.length ? `<h2>Questions we're weighing</h2>${qs.map(q => `<div class="q"><b>${e(clip(q.question, 200))}</b>${q.status === 'answered' && q.answer ? `<br><i>Our research so far: ${e(clip(shortAns(q.answer), 220))}</i>` : ''}</div>`).join('')}` : ''}
+${ours && (vd?.reason || o.sticky_note) ? `<h2>Our current thinking</h2><div>${[vd?.reason, o.sticky_note].filter(Boolean).map(x => e(clip(x, 300))).join('<br>')}</div>` : ''}
+<div class="foot">Prepared by Root Change for discussion. Summary drafted with AI assistance from the public notice${withFit ? '; the fit score is an internal screening estimate, not a probability of winning' : ''}. Please check details against the original notice.</div>
+</div><script>document.fonts && document.fonts.ready.then(() => setTimeout(() => window.print(), 250));<\/script></body></html>`);
+  w.document.close();
+}
+
 async function openDetail(id){
   const [{ data: o }, { data: ch }, { data: asmt }, { data: vd }] = await Promise.all([
     db.from('scan_opportunities').select('*').eq('id', id).single(),
@@ -1182,7 +1263,7 @@ async function openDetail(id){
     db.from('scan_verdicts').select('*').eq('opportunity_id', id).maybeSingle(),
   ]);
   if (!o) return toast('Could not open this record.');
-  current = o;
+  current = o; CUR_ASMT = asmt; CUR_VD = vd;
   const amt = (label, v) => `<div>${label}</div><div>${v == null ? '<span class="sub">Unknown</span>' : money(Number(v))}</div>`;
   const isAward = o.source_id === 'usaspending';
   const usePane = document.getElementById('v-opps').classList.contains('on') && window.innerWidth > 1000;
@@ -1198,6 +1279,7 @@ async function openDetail(id){
     <div class="actions">
       <span data-star-btn="${o.id}"><button class="btn ghost small" onclick="toggleWatch('${o.id}', event).then(() => openDetail('${o.id}'))">${WATCH[o.id] ? '★ Watching' : '☆ Watch'}</button></span>
       ${o.source_url ? `<a class="btn ghost small" href="${esc(o.source_url)}" target="_blank" rel="noopener">Open original ↗</a>` : ''}
+      <button class="btn ghost small" onclick="openBrief()" title="A one-page PDF summary to send a colleague for their view (no link to the scanner)">One-page brief (PDF)</button>
       ${o.review_status && o.review_status !== 'new' ? `<button class="btn ghost small" onclick="setStatus('new')">Reset status</button>` : ''}
       ${o.pipeline_opportunity_id ? `<span class="pill p-ok" style="align-self:center">In BD pipeline (#${o.pipeline_opportunity_id})</span>` : `<button class="btn small" onclick="openPipe()">Send to pipeline</button>`}
     </div>
