@@ -122,6 +122,22 @@
   .kq-ans > summary { cursor:pointer; font-size:13px; color:var(--blue); margin:4px 0; list-style:none; }
   .kq-ans > summary::-webkit-details-marker { display:none; } .kq-ans > summary::before { content:'▸ '; } .kq-ans[open] > summary::before { content:'▾ '; }
   .kq-ans[open] > summary .sub { display:none; }
+  .ask-wrap { max-width: 920px; margin: 0 auto; }
+  .ask-head { display:flex; gap:12px; align-items:flex-start; justify-content:space-between; margin:4px 0 12px; }
+  #ask-focus .af { background:#eef4fb; border:1px solid #d6e4f5; border-radius:8px; padding:7px 12px; font-size:13px; margin-bottom:10px; display:flex; gap:8px; align-items:center; }
+  #ask-log .m { margin:10px 0; } #ask-log .m.u { text-align:right; } 
+  #ask-log .m.u .b { display:inline-block; background:var(--blue); color:#fff; padding:8px 12px; border-radius:12px 12px 2px 12px; max-width:80%; text-align:left; white-space:pre-wrap; font-size:14px; }
+  #ask-log .m.a .b { background:#fff; border:1px solid var(--line, #e6e4de); border-radius:12px 12px 12px 2px; padding:10px 14px; font-size:14px; line-height:1.5; }
+  #ask-log .m.a .b p { margin:6px 0; } #ask-log .m.a .b ul { margin:4px 0 6px 18px; padding:0; } #ask-log .m.a .b h4 { margin:10px 0 4px; font-size:14px; }
+  table.mdt { border-collapse:collapse; margin:8px 0; font-size:13px; } table.mdt th, table.mdt td { border:1px solid #e6e4de; padding:4px 8px; text-align:left; vertical-align:top; } table.mdt th { background:#f6f5f1; }
+  .ask-data { margin-top:6px; font-size:12.5px; } .ask-data summary { cursor:pointer; color:var(--blue); }
+  .ask-data .ad { background:#fafaf8; border:1px solid #eee; border-radius:6px; padding:6px 8px; margin:6px 0; overflow-x:auto; }
+  .ask-data .ad table { border-collapse:collapse; font-size:11.5px; } .ask-data .ad td, .ask-data .ad th { border-bottom:1px solid #eee; padding:2px 6px; text-align:left; white-space:nowrap; max-width:320px; overflow:hidden; text-overflow:ellipsis; }
+  #ask-starters { display:flex; flex-wrap:wrap; gap:6px; margin:10px 0; }
+  #ask-starters button { background:#fff; border:1px solid #d9d7d0; border-radius:16px; padding:5px 12px; font-size:13px; cursor:pointer; text-align:left; } #ask-starters button:hover { border-color:var(--blue); color:var(--blue); }
+  .ask-bar { display:flex; gap:8px; position:sticky; bottom:0; background:var(--bg, #f6f5f1); padding:10px 0; }
+  .ask-bar textarea { flex:1; border:1px solid #d9d7d0; border-radius:10px; padding:9px 12px; font:inherit; font-size:14px; resize:vertical; }
+  .ask-wait { color:#888; font-size:13px; } .ask-wait::after { content:'…'; animation: blink 1s infinite; } @keyframes blink { 50% { opacity:.2; } }
   #brief-dlg { position:fixed; inset:0; background:rgba(0,0,0,.28); z-index:500; display:flex; align-items:center; justify-content:center; }
   #brief-dlg .bd-card { background:#fff; border-radius:12px; padding:20px 22px; width:460px; max-width:92vw; box-shadow:0 20px 50px rgba(0,0,0,.25); }
   #brief-dlg textarea, #brief-dlg input:not([type=checkbox]) { width:100%; box-sizing:border-box; border:1px solid #ddd; border-radius:8px; padding:8px 10px; font:inherit; font-size:13px; margin:4px 0 6px; }
@@ -239,6 +255,7 @@
     <button data-v="opps" onclick="show('opps')">Opportunities</button>
     <button data-v="partners" onclick="show('partners')">Partners</button>
     <button data-v="profiles" onclick="show('profiles')">Profiles</button>
+    <button data-v="ask" onclick="show('ask')">Ask ✦</button>
   </nav>
   <div class="hdr-right">
     <button class="bell" id="bell" onclick="goWatching()" title="Updates on opportunities you watch">🔔 <span id="bell-n" class="bell-n" hidden>0</span></button>
@@ -310,6 +327,18 @@
   </section>
 
   <!-- PROFILES -->
+  <section class="view" id="v-ask">
+    <div class="ask-wrap">
+      <div class="ask-head"><div><b style="font-size:16px">Ask about opportunities, partners and the pipeline</b>
+        <div class="sub">Claude looks up the scanner's data and your BD pipeline to answer. It can't change anything. Each answer shows what it looked at.</div></div>
+        <button class="btn ghost small" onclick="askReset()">New conversation</button></div>
+      <div id="ask-focus"></div>
+      <div id="ask-log"></div>
+      <div id="ask-starters"></div>
+      <form class="ask-bar" onsubmit="askSend();return false;"><textarea id="ask-in" rows="2" placeholder="Ask a question… (Enter to send, Shift+Enter for a new line)"></textarea><button class="btn" id="ask-btn" type="submit">Ask</button></form>
+    </div>
+  </section>
+
   <section class="view" id="v-partners">
     <div class="filters compact">
       <input type="text" id="pf-q" placeholder="Search partners" style="width:190px" oninput="renderPartnerList()">
@@ -610,7 +639,13 @@ let KQ_POLL = null;
 function mdHtml(t){
   const lines = String(t || '').split('\n'); let html = '', inList = false;
   const inline = x => esc(x).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/\*(.+?)\*/g, '<i>$1</i>').replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
-  for (const raw of lines) { const l = raw.trimEnd();
+  const cells = l => l.trim().replace(/^\||\|$/g, '').split('|').map(c => c.trim());
+  for (let i = 0; i < lines.length; i++) { const l = lines[i].trimEnd();
+    if (/^\s*\|.*\|\s*$/.test(l) && /^\s*\|?\s*:?-{3,}/.test(lines[i + 1] || '')) {
+      if (inList) { html += '</ul>'; inList = false; }
+      html += '<table class="mdt"><tr>' + cells(l).map(c => '<th>' + inline(c) + '</th>').join('') + '</tr>'; i++;
+      while (i + 1 < lines.length && /^\s*\|.*\|\s*$/.test(lines[i + 1])) { i++; html += '<tr>' + cells(lines[i]).map(c => '<td>' + inline(c) + '</td>').join('') + '</tr>'; }
+      html += '</table>'; continue; }
     if (/^\s*[-*] /.test(l)) { if (!inList) { html += '<ul>'; inList = true; } html += '<li>' + inline(l.replace(/^\s*[-*] /, '')) + '</li>'; continue; }
     if (inList) { html += '</ul>'; inList = false; }
     if (/^#{1,4} /.test(l)) html += '<h4>' + inline(l.replace(/^#{1,4} /, '')) + '</h4>'; else if (l.trim()) html += '<p>' + inline(l) + '</p>'; }
@@ -1034,6 +1069,7 @@ async function signOut(){ await db.auth.signOut(); location.reload(); }
 function show(v){
   document.querySelectorAll('nav button').forEach(b => b.classList.toggle('on', b.dataset.v === v));
   document.querySelectorAll('.view').forEach(s => s.classList.toggle('on', s.id === 'v-' + v));
+  if (v === 'ask') askOpen();
   if (v === 'opps') loadOpps(); if (v === 'profiles') { renderProfiles(); loadLearn(); } if (v === 'dash') loadDash(); if (v === 'partners') loadPartners();
 }
 let started = false;
@@ -1179,6 +1215,54 @@ function renderOppsHeading(area, n, minFit){
 }
 
 // ── detail ──
+// ── Ask: chat over the scanner and pipeline data (scan-explore function; read-only lookups) ──
+let ASK = { msgs: [], focus: null };
+const ASK_STARTERS = [
+  "What's our win rate in the BD pipeline, and on how many decided bids?",
+  "Which open opportunities scoring 65+ should we look at first, and why?",
+  "Which funders keep producing good fits that we pass on?",
+  "What patterns do you see in the opportunities we've passed on?",
+  "Which partners score highest for governance and civic engagement work?",
+  "Which partner awards end in the next year that we could team on?",
+  "How have the four areas trended across federal solicitations?",
+  "What's new this week that fits our AI for social change interests?",
+];
+const ASK_FOCUS_STARTERS = ["Tell me more about this opportunity: what would it take, and is it worth it for us?", "Who has won this before, and who could we partner with?", "How does this compare with similar opportunities we've rated?", "What should we find out before deciding?"];
+function askOpen(){ askRender(); setTimeout(() => document.getElementById('ask-in')?.focus(), 50); }
+function askReset(){ ASK = { msgs: [], focus: null }; askRender(); }
+function askAbout(){ if (!current) return; ASK = { msgs: [], focus: { id: current.id, title: current.title } }; closeDrawer?.(); show('ask'); }
+function askTable(rows){
+  if (!rows?.length) return '<div class="sub">No rows.</div>';
+  const keys = [...new Set(rows.flatMap(r => Object.keys(r)))].filter(k => !['id','opportunity_id','description','assessment','key_questions','likely_partners','recent_changes','notes','raw'].includes(k)).slice(0, 9);
+  const cell = v => v == null ? '' : Array.isArray(v) ? v.join(', ') : typeof v === 'object' ? JSON.stringify(v) : String(v);
+  return `<table><tr>${keys.map(k => `<th>${esc(k)}</th>`).join('')}</tr>${rows.map(r => `<tr>${keys.map(k => `<td title="${esc(cell(r[k]))}">${esc(cell(r[k]).slice(0, 80))}</td>`).join('')}</tr>`).join('')}</table>`;
+}
+const TOOL_LABEL = { search_opportunities:'Opportunities', count_opportunities:'Counts', get_opportunity:'One opportunity', team_feedback:'Team feedback', key_questions:'Key questions', search_partners:'Partners', partner_awards:'Partner awards', bd_pipeline:'BD pipeline', trend_dials:'Area trends' };
+function askRender(){
+  const f = document.getElementById('ask-focus'), log = document.getElementById('ask-log'), st = document.getElementById('ask-starters'); if (!log) return;
+  f.innerHTML = ASK.focus ? `<div class="af">✦ Focused on: <b>${esc(ASK.focus.title)}</b><button class="linkbtn" style="margin-left:auto" onclick="ASK.focus=null;askRender()">Ask about everything instead</button></div>` : '';
+  log.innerHTML = ASK.msgs.map(m => m.role === 'user' ? `<div class="m u"><div class="b">${esc(m.content)}</div></div>`
+    : `<div class="m a"><div class="b">${m.wait ? '<span class="ask-wait">Looking it up</span>' : m.error ? `<span style="color:var(--red)">${esc(m.error)}</span>` : mdHtml(m.content)}
+      ${(m.used || []).length ? `<details class="ask-data"><summary>Show the data (${m.used.length} lookup${m.used.length > 1 ? 's' : ''})</summary>${m.used.map(u => `<div class="ad"><b>${esc(TOOL_LABEL[u.tool] || u.tool)}</b> <span class="sub">${esc(Object.entries(u.input || {}).map(([k, v]) => k + ': ' + v).join(' · ') || 'all')} → ${u.count} found${u.rows?.length < u.count ? `, ${u.rows.length} shown` : ''}</span>${askTable(u.rows)}</div>`).join('')}</details>` : ''}</div></div>`).join('');
+  st.innerHTML = ASK.msgs.length ? '' : (ASK.focus ? ASK_FOCUS_STARTERS : ASK_STARTERS).map(q => `<button onclick="askSend(${esc(JSON.stringify(q))})">${esc(q)}</button>`).join('');
+  log.lastElementChild?.scrollIntoView({ block: 'end', behavior: 'smooth' });
+}
+async function askSend(text){
+  const inp = document.getElementById('ask-in'); const q = (text ?? inp.value).trim(); if (!q) return;
+  if (ASK.msgs.some(m => m.wait)) return;
+  inp.value = '';
+  ASK.msgs.push({ role: 'user', content: q }); const pending = { role: 'assistant', wait: true }; ASK.msgs.push(pending); askRender();
+  document.getElementById('ask-btn').disabled = true;
+  try {
+    const r = await fetch(SUPABASE_URL + '/functions/v1/scan-explore', { method: 'POST', headers: fnHeaders(),
+      body: JSON.stringify({ messages: ASK.msgs.filter(m => !m.wait && !m.error).map(m => ({ role: m.role, content: m.content })), focus_id: ASK.focus?.id || null }) });
+    const j = await r.json();
+    Object.assign(pending, j.ok ? { wait: false, content: j.answer, used: j.used } : { wait: false, error: j.error || 'Something went wrong.', used: j.used });
+  } catch (e) { Object.assign(pending, { wait: false, error: 'Could not reach the assistant: ' + e.message }); }
+  document.getElementById('ask-btn').disabled = false; askRender();
+}
+document.addEventListener('keydown', e => { if (e.target?.id === 'ask-in' && e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); askSend(); } });
+
 // ── One-page brief: a printable summary to send a colleague for their view ──
 let CUR_ASMT = null, CUR_VD = null;
 function openBrief(){
@@ -1279,6 +1363,7 @@ async function openDetail(id){
     <div class="actions">
       <span data-star-btn="${o.id}"><button class="btn ghost small" onclick="toggleWatch('${o.id}', event).then(() => openDetail('${o.id}'))">${WATCH[o.id] ? '★ Watching' : '☆ Watch'}</button></span>
       ${o.source_url ? `<a class="btn ghost small" href="${esc(o.source_url)}" target="_blank" rel="noopener">Open original ↗</a>` : ''}
+      <button class="btn ghost small" onclick="askAbout()" title="Ask Claude about this opportunity, using everything the scanner knows">Learn more ✦</button>
       <button class="btn ghost small" onclick="openBrief()" title="A one-page PDF summary to send a colleague for their view (no link to the scanner)">One-page brief (PDF)</button>
       ${o.review_status && o.review_status !== 'new' ? `<button class="btn ghost small" onclick="setStatus('new')">Reset status</button>` : ''}
       ${o.pipeline_opportunity_id ? `<span class="pill p-ok" style="align-self:center">In BD pipeline (#${o.pipeline_opportunity_id})</span>` : `<button class="btn small" onclick="openPipe()">Send to pipeline</button>`}
