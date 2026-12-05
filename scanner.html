@@ -111,6 +111,7 @@
   .oc { border:1px solid var(--border); border-radius:10px; padding:10px 12px; background:#fff; cursor:pointer; display:flex; flex-direction:column; gap:3px; }
   .oc:hover { border-color:var(--blue); }
   .glance { font-size:13.5px; color:#444; margin:-4px 0 8px; }
+  .pill.p-info { background:#e8f0fb; color:#1f4f8a; }
   .learn-wrap { margin:12px 0 16px; border:1px solid var(--line, #e6e4de); border-radius:10px; overflow:hidden; }
   .learn { border-top:1px solid var(--line, #e6e4de); } .learn:first-child { border-top:none; }
   .learn > summary { list-style:none; cursor:pointer; padding:10px 14px; display:flex; gap:8px; align-items:center; font-size:13.5px; background:#fbfaf7; }
@@ -423,7 +424,7 @@ function syncSourceOptions(){
   sel.value = list.some(r => r.id === cur) ? cur : '';
 }
 const jurisSources = j => SRC_META.filter(r => (r.jurisdiction || 'other') === j).map(r => r.id);
-const LIST_COLS = 'id,source_id,title,agency_code,agency_name,forecast_post_date,forecast_close_date,expected_award_date,project_start_date,top_level_agency,bureau,country_codes,states,geography_text,opportunity_type,stage,deadline,deadline_tz,deadline_rolling,deadline_text,award_ceiling,total_program_funding,value_unknown,eligibility_flag,set_aside,match_profiles,review_status,award_end_date,recipient_name,is_stale,first_seen_at,last_changed_at,sticky_note,sticky_by,sticky_at';
+const LIST_COLS = 'id,source_id,title,agency_code,agency_name,forecast_post_date,forecast_close_date,expected_award_date,project_start_date,top_level_agency,bureau,country_codes,states,geography_text,opportunity_type,stage,deadline,deadline_tz,deadline_rolling,deadline_text,award_ceiling,total_program_funding,value_unknown,eligibility_flag,set_aside,match_profiles,review_status,award_end_date,recipient_name,is_stale,first_seen_at,last_changed_at,sticky_note,sticky_by,sticky_at,source_status';
 let profiles = [], session = null, current = null;
 
 // ── helpers ──
@@ -908,7 +909,8 @@ function renderFunders(items){
 const stagePill = s => s ? `<span class="pill p-${esc(s)}">${esc(s)}</span>` : '';
 const areaPill = (o, k) => { const t = Array.isArray(o.scan_tags) ? o.scan_tags[0] : o.scan_tags; const v = t ? t[k] : 0; return v >= 2 ? `<span class="apill">${v >= 3 ? 'Central' : 'Substantial'}: ${esc(AREAS.find(a => a[0] === k)[1])}</span>` : ''; };
 const aiPill = o => o.source_id === 'foundations' ? `<span class="pill p-check" title="Found by Claude web research. Confirm the details on the funder's page before acting.">AI-found · confirm</span>` : '';
-const eligPill = o => o.eligibility_flag === 'not_eligible_prime' ? `<span class="pill p-warn" title="${esc(o.set_aside||'')}">Not eligible as prime</span>` : o.eligibility_flag === 'eligible_via_rcv' ? `<span class="pill p-rcv" title="${esc(o.set_aside||'')}">Prime via RC Ventures</span>` : '';
+const ewPill = o => o.source_status === 'General Procurement Notice' ? '<span class="pill p-info" title="World Bank General Procurement Notice: the project has announced consulting work, but no call has been issued yet">Early warning</span> ' : '';
+const eligPill = o => ewPill(o) + o.eligibility_flag === 'not_eligible_prime' ? `<span class="pill p-warn" title="${esc(o.set_aside||'')}">Not eligible as prime</span>` : o.eligibility_flag === 'eligible_via_rcv' ? `<span class="pill p-rcv" title="${esc(o.set_aside||'')}">Prime via RC Ventures</span>` : '';
 const reviewPill = r => r && r !== 'new' ? `<span class="pill p-status">${esc({ pass:'passed', reviewing:'considering', pursue:'pursuing', in_pipeline:'in pipeline' }[r] || r)}</span>` : '';
 const fitBadge = a => a && a.fit_score != null ? `<span class="fit ${a.fit_score >= 60 ? 'fit-hi' : a.fit_score >= 40 ? 'fit-mid' : 'fit-lo'}" title="${esc(a.recommended_role || '')}">${a.fit_score}</span><div class="sub">${esc(a.recommended_role || '')}</div>` : '<span class="sub">—</span>';
 const DIM_LABELS = { technical_alignment:'Technical alignment (30%)', activities_deliverables:'Activities & deliverables (20%)', geographic_fit:'Geographic fit (15%)', eligibility_feasibility:'Eligibility & feasibility (15%)', financial_attractiveness:'Financial attractiveness (10%)', partnership_potential:'Partnership potential (10%)' };
@@ -1112,7 +1114,7 @@ async function loadDash(){
     card('New in last 7 days', nNew, "jump({dash:'new', fit:true})") +
     card('Due in 1–8 weeks', nRunway, "jump({dash:'runway', fit:true})") +
     card('Considering / pursuing', nReview, "jump({dash:'review', fit:true})");
-  const { data: top0 } = await db.from('scan_assessments').select('fit_score,recommended_role,opportunity_id,scan_opportunities!inner(id,title,sticky_note,sticky_by,sticky_at,source_id,stage,is_stale,review_status,deadline,deadline_rolling,deadline_text,deadline_tz,award_end_date,top_level_agency,bureau,agency_name,award_ceiling,total_program_funding,eligibility_flag,set_aside,forecast_close_date,expected_award_date)').not('fit_score','is',null).in('scan_opportunities.stage',['active','upcoming']).eq('scan_opportunities.is_stale', false).neq('scan_opportunities.review_status','pass').order('fit_score', { ascending:false }).limit(30);
+  const { data: top0 } = await db.from('scan_assessments').select('fit_score,recommended_role,opportunity_id,scan_opportunities!inner(id,title,sticky_note,sticky_by,sticky_at,source_status,source_id,stage,is_stale,review_status,deadline,deadline_rolling,deadline_text,deadline_tz,award_end_date,top_level_agency,bureau,agency_name,award_ceiling,total_program_funding,eligibility_flag,set_aside,forecast_close_date,expected_award_date)').not('fit_score','is',null).in('scan_opportunities.stage',['active','upcoming']).eq('scan_opportunities.is_stale', false).neq('scan_opportunities.review_status','pass').order('fit_score', { ascending:false }).limit(30);
   const top = (top0||[]).filter(a => fbmap[a.opportunity_id]?.decision !== 'pass' && a.fit_score >= RELEVANT).slice(0, 12);
   document.getElementById('topfit-list').innerHTML = top.length ? `<div class="fitcards">${top.map(a => oppCard(a.scan_opportunities, a, fbmap[a.opportunity_id])).join('')}</div>` : '<div class="empty">No open opportunities score ' + RELEVANT + ' or higher right now. Lower-scoring items are stored; ask Claude to query them.</div>';
   const { data: soon0 } = await matchedOpen(db.from('scan_opportunities').select(LIST_COLS)).or(`deadline.gte.${iso(7)},forecast_close_date.gte.${iso(7).slice(0,10)}`).limit(150);
