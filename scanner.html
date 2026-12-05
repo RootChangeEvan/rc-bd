@@ -112,6 +112,7 @@
   .oc:hover { border-color:var(--blue); }
   .glance { font-size:13.5px; color:#444; margin:-4px 0 8px; }
   .pill.p-info { background:#e8f0fb; color:#1f4f8a; }
+  .fitchip { display:inline-block; min-width:24px; text-align:center; font-size:11.5px; font-weight:700; padding:1px 6px; border-radius:9px; background:#eef4fb; color:#1f4f8a; }
   .learn-wrap { margin:12px 0 16px; border:1px solid var(--line, #e6e4de); border-radius:10px; overflow:hidden; }
   .learn { border-top:1px solid var(--line, #e6e4de); } .learn:first-child { border-top:none; }
   .learn > summary { list-style:none; cursor:pointer; padding:10px 14px; display:flex; gap:8px; align-items:center; font-size:13.5px; background:#fbfaf7; }
@@ -292,6 +293,7 @@
       <div>
         <div class="panel" id="watch-panel"><h2 style="display:flex;align-items:center;gap:8px">Watching <span class="sub" style="font-weight:400" id="watch-sub"></span><button class="linkbtn" id="watch-seen-all" style="margin-left:auto" onclick="markSeen(null)" hidden>Mark all seen</button></h2><div id="watch-list"></div></div>
         <div class="panel"><h2>Key questions <span class="sub" style="font-weight:400" id="kq-sub"></span></h2><div id="kq-list"></div></div>
+        <div class="panel" id="ew-panel"><h2>World Bank early warnings <span class="sub" style="font-weight:400">· projects announcing consulting work, before any call</span></h2><div id="ew-list"></div></div>
         <div class="panel"><h2>Teaming openings <span class="sub" style="font-weight:400">· your partners' federal awards ending within 18 months</span></h2><div id="teaming-list"></div></div>
         <div class="panel"><h2>Upcoming deadlines <span class="sub" style="font-weight:400">· fit <span class="minfit-label">60</span>+, a week or more out</span></h2><div id="closing-list"></div></div>
         <div class="panel"><h2>Recent changes <span class="sub" style="font-weight:400">· fit <span class="minfit-label">60</span>+</span></h2><div id="changes-list"></div></div>
@@ -606,13 +608,15 @@ async function watchUpdates(){
 }
 async function refreshBell(){
   if (!Object.keys(WATCH).length) await loadWatches();
-  const upd = await watchUpdates(); const n = Object.keys(upd).length;
+  await loadFollows();
+  const upd = await watchUpdates(); FOLLOW_NEW = await followUpdates(); const n = Object.keys(upd).length + FOLLOW_NEW.length;
   const b = document.getElementById('bell-n'); if (b) { b.textContent = n; b.hidden = !n; }
   return upd;
 }
 async function loadWatchPanel(){
   await loadWatches();
   const ids = Object.keys(WATCH), el = document.getElementById('watch-list'); if (!el) return;
+  setTimeout(renderFollows, 0);
   if (!ids.length) { el.innerHTML = '<div class="sub">Click ☆ on any opportunity to watch it. When it changes (posted, dates moved, funding or terms changed) it shows here and on the 🔔.</div>'; document.getElementById('watch-sub').textContent = ''; document.getElementById('watch-seen-all').hidden = true; refreshBell(); return; }
   const [upd, { data: opps }] = await Promise.all([ refreshBell(), db.from('scan_opportunities').select(LIST_COLS).in('id', ids) ]);
   const rows = (opps||[]).sort((a, b) => (upd[b.id] ? 1 : 0) - (upd[a.id] ? 1 : 0) || ((effDue(a)?.t ?? 9e15) - (effDue(b)?.t ?? 9e15)));
@@ -624,6 +628,47 @@ async function loadWatchPanel(){
     <div class="meta">${dueText(o)}${o.expected_award_date ? ' · ' + awardText(o) : ''}${o.stage === 'closed' || o.no_longer_listed ? ' · closed' : ''}</div>
     ${(upd[o.id] || []).slice(0, 3).map(u => `<div class="chg">${u.t} <span class="sub">· ${ago(u.at)}</span></div>`).join('')}</li>`).join('')}</ul>`;
 }
+// ── following World Bank projects: any new notice under a followed project (early warning, call, etc.) is flagged ──
+let FOLLOW = {}, FOLLOW_NEW = [];
+async function loadFollows(){ const { data } = await db.from('scan_follows').select('*').eq('kind', 'wb_project'); FOLLOW = {}; (data || []).forEach(f => FOLLOW[f.key] = f); }
+const wbProject = o => o?.source_id === 'worldbank' ? (o.raw?.project_id || (o.source_status === 'General Procurement Notice' ? o.solicitation_number : null)) : null;
+async function followUpdates(){
+  const keys = Object.keys(FOLLOW); if (!keys.length) return [];
+  const since = Math.min(...keys.map(k => Date.parse(FOLLOW[k].last_seen_at)));
+  const { data } = await db.from('scan_opportunities').select('id,title,source_status,stage,deadline,first_seen_at,pid:raw->>project_id').eq('source_id', 'worldbank').in('raw->>project_id', keys).gt('first_seen_at', new Date(since).toISOString());
+  return (data || []).filter(o => Date.parse(o.first_seen_at) > Date.parse(FOLLOW[o.pid]?.last_seen_at || 0));
+}
+const followBtn = (pid, label, country) => pid ? `<button class="btn ghost small" onclick="event.stopPropagation();toggleFollow('${esc(pid)}', ${esc(JSON.stringify(label || ''))}, ${esc(JSON.stringify(country || ''))})" title="${FOLLOW[pid] ? 'Stop following this World Bank project' : 'Get flagged when this World Bank project posts any new notice (a call, an early warning, a change)'}">${FOLLOW[pid] ? '⚑ Following project' : '⚐ Follow project'}</button>` : '';
+async function toggleFollow(pid, label, country){
+  if (FOLLOW[pid]) { await db.from('scan_follows').delete().eq('kind', 'wb_project').eq('key', pid); delete FOLLOW[pid]; toast('Stopped following the project'); }
+  else { const { data, error } = await db.from('scan_follows').insert({ kind: 'wb_project', key: pid, label: label.replace(/: upcoming consulting \(early warning\)$/, ''), country, created_by: session?.user?.email || null }).select().single();
+    if (error) return toast('Could not follow: ' + error.message); FOLLOW[pid] = data; toast('Following. New notices under this project will show on the 🔔 and under Watching.', 4500); }
+  if (current && wbProject(current) === pid) openDetail(current.id);
+  if (document.getElementById('v-dash').classList.contains('on')) { loadEarlyWarnings(); loadWatchPanel(); } else refreshBell();
+}
+async function seenFollow(pid){ const now = new Date().toISOString(); const keys = pid ? [pid] : Object.keys(FOLLOW); if (!keys.length) return;
+  await db.from('scan_follows').update({ last_seen_at: now }).eq('kind', 'wb_project').in('key', keys); keys.forEach(k => FOLLOW[k] && (FOLLOW[k].last_seen_at = now)); loadWatchPanel(); }
+function renderFollows(){
+  const el = document.getElementById('watch-list'); if (!el) return;
+  const keys = Object.keys(FOLLOW); document.getElementById('follow-box')?.remove(); if (!keys.length) return;
+  const box = document.createElement('div'); box.id = 'follow-box'; box.style.marginTop = '10px';
+  box.innerHTML = `<div class="sub" style="margin-bottom:4px"><b>World Bank projects you follow</b> · ${keys.length}</div><ul class="mini wl">${keys.map(k => { const f = FOLLOW[k], news = FOLLOW_NEW.filter(n => n.pid === k);
+    return `<li class="${news.length ? 'upd' : ''}"><div style="display:flex;gap:6px"><div class="ttl" style="flex:1">${esc(f.label || k)}${f.country ? ` <span class="sub">· ${esc(f.country)}</span>` : ''}</div>${news.length ? `<button class="linkbtn" onclick="event.stopPropagation();seenFollow('${esc(k)}')">Seen</button>` : ''}</div>
+      ${news.length ? news.slice(0, 4).map(n => `<div class="chg" onclick="event.stopPropagation();openDetail('${n.id}')" style="cursor:pointer"><b>New ${n.source_status === 'General Procurement Notice' ? 'early warning' : 'notice'}</b>: ${esc(n.title.slice(0, 110))} <span class="sub">· ${ago(n.first_seen_at)}</span></div>`).join('') : '<div class="meta">No new notices</div>'}</li>`; }).join('')}</ul>`;
+  el.appendChild(box);
+}
+async function loadEarlyWarnings(){
+  const el = document.getElementById('ew-list'); if (!el) return;
+  await loadFollows();
+  const { data } = await db.from('scan_assessments').select('fit_score,recommended_role,scan_opportunities!inner(id,title,geography_text,source_id,source_status,solicitation_number,review_status,stage,is_stale,first_seen_at,raw)')
+    .eq('scan_opportunities.source_status', 'General Procurement Notice').neq('scan_opportunities.stage', 'closed').eq('scan_opportunities.is_stale', false).neq('scan_opportunities.review_status', 'pass')
+    .order('fit_score', { ascending: false }).limit(6);
+  const rows = (data || []).map(r => ({ ...r.scan_opportunities, fit: r.fit_score }));
+  el.innerHTML = rows.length ? `<ul class="mini">${rows.map(o => { const pid = wbProject(o); return `<li onclick="openDetail('${o.id}')"><div style="display:flex;gap:6px;align-items:flex-start"><span class="fitchip">${o.fit}</span><div class="ttl" style="flex:1">${ax(o.title.replace(/: upcoming consulting \(early warning\)$/, ''))}</div></div>
+    <div class="meta">${esc(o.geography_text || '')} · announced ${ago(o.first_seen_at)}${pid && FOLLOW[pid] ? ' · <b>following</b>' : ''}</div></li>`; }).join('')}</ul><div class="sub" style="margin-top:6px">Scored on the consulting work each project plans; no call has been issued yet. Open one and click ⚐ Follow project to be told when its calls appear.</div>`
+    : '<div class="sub">No open early warnings yet.</div>';
+}
+
 async function markSeen(id, quiet){
   const ids = id ? [id] : Object.keys(WATCH); if (!ids.length) return;
   const now = new Date().toISOString();
@@ -1096,7 +1141,7 @@ async function loadDash(){
   RELEVANT = Math.max(FLOOR, mf && !isNaN(Number(mf.value)) ? Number(mf.value) : FLOOR);
   const sel = document.getElementById('min-fit'); if (sel) sel.value = String(RELEVANT);
   document.querySelectorAll('.minfit-label').forEach(e => e.textContent = RELEVANT);
-  loadDials(); loadCalibration(); loadWatchPanel(); loadKQPanel(); loadTeaming();
+  loadDials(); loadCalibration(); loadWatchPanel(); loadKQPanel(); loadTeaming(); loadEarlyWarnings();
   const { data: vlist } = await db.from('scan_verdicts').select('*');
   const fbmap = Object.fromEntries((vlist||[]).map(x => [x.opportunity_id, x]));
   const now = new Date(), iso = d => new Date(now.getTime() + d*864e5).toISOString();
@@ -1365,6 +1410,7 @@ async function openDetail(id){
     <div class="actions">
       <span data-star-btn="${o.id}"><button class="btn ghost small" onclick="toggleWatch('${o.id}', event).then(() => openDetail('${o.id}'))">${WATCH[o.id] ? '★ Watching' : '☆ Watch'}</button></span>
       ${o.source_url ? `<a class="btn ghost small" href="${esc(o.source_url)}" target="_blank" rel="noopener">Open original ↗</a>` : ''}
+      ${followBtn(wbProject(o), o.bureau || o.title, o.geography_text)}
       <button class="btn ghost small" onclick="askAbout()" title="Ask Claude about this opportunity, using everything the scanner knows">Learn more ✦</button>
       <button class="btn ghost small" onclick="openBrief()" title="A one-page PDF summary to send a colleague for their view (no link to the scanner)">One-page brief (PDF)</button>
       ${o.review_status && o.review_status !== 'new' ? `<button class="btn ghost small" onclick="setStatus('new')">Reset status</button>` : ''}
